@@ -131,7 +131,16 @@ export default function AppTabs() {
         }}>
         <TabSlot style={styles.slot} />
       </Animated.View>
-      <TabList style={[styles.tabList, { backgroundColor: theme.secondary } as ViewStyle]}>
+      <TabList
+        style={[
+          styles.tabBarWrap,
+          styles.tabBarBlur,
+          styles.tabList,
+          {
+            opacity: 1,
+            backgroundColor: theme.secondary,
+          } as any,
+        ]}>
         <TabTrigger name="telemetry" href="/telemetry" asChild>
           <TabIcon icon="airwave" label="Telemetry" ready={fontReady} />
         </TabTrigger>
@@ -164,22 +173,26 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minHeight: 0,
   },
-  tabList: {
+  tabBarWrap: {
     position: 'absolute',
     bottom: FloatingPill.inset,
-    // `left: 0` + `right: 0` + auto margins centre the pill, so the gutter on
-    // each side is identical at every viewport width.
     left: 0,
     right: 0,
     width: FloatingPill.width,
     maxWidth: FloatingPill.maxWidth,
     marginHorizontal: 'auto',
     height: FloatingPill.height,
+  },
+  tabBarBlur: {
+    flex: 1,
+    borderRadius: Radius.pill,
+    overflow: 'hidden',
+  },
+  tabList: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: Spacing.one,
-    // Flat by design: no border and no shadow, only the solid fill applied
-    // inline from the active palette.
     borderRadius: Radius.pill,
   },
   tab: {

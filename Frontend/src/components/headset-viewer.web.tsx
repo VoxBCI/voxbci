@@ -2,6 +2,7 @@ import { Asset } from 'expo-asset';
 import { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 
@@ -17,15 +18,10 @@ type HeadsetViewerProps = {
   fill?: boolean;
 };
 
-/** Locked three-quarter view of the headset, framed slightly wider than the default. */
-const LOCKED_CAMERA_POSITION = new THREE.Vector3(3.82, -2.376, 0.122);
+/** Default view of the headset. Orbit controls remain enabled. */
+const LOCKED_CAMERA_POSITION = new THREE.Vector3(5.096, -0.267, -0.052);
 const LOCKED_TARGET = new THREE.Vector3(0, 0, 0);
 const LOCKED_DISTANCE = LOCKED_CAMERA_POSITION.length();
-const LOCKED_DIRECTION = LOCKED_CAMERA_POSITION.clone().normalize();
-
-/** The card opens with a slow dolly-in, like a product hero shot. */
-const ZOOM_DURATION_MS = 1000;
-const ZOOM_START_SCALE = 1.8;
 
 let modelPromise: Promise<THREE.Group> | null = null;
 
@@ -42,13 +38,20 @@ function loadHeadsetModel() {
       const uri = asset.localUri ?? asset.uri;
       const object = await new OBJLoader().loadAsync(uri);
 
-      // Centre the model at the origin and scale its largest dimension to 1.9.
+      // Center the model at the origin and scale its largest dimension to 1.9.
       const box = new THREE.Box3().setFromObject(object);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       object.position.sub(center);
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
       object.scale.setScalar(1.9 / maxDim);
+
+      // Re-center after scaling so the visual bounds sit on the orbit target.
+      object.updateMatrixWorld(true);
+      const centeredBox = new THREE.Box3().setFromObject(object);
+      const centeredCenter = centeredBox.getCenter(new THREE.Vector3());
+      object.position.sub(centeredCenter);
+      object.updateMatrixWorld(true);
 
       // The OBJ has no MTL; each mount assigns the theme-aware material.
       object.traverse((child) => {
@@ -74,8 +77,8 @@ export function preloadHeadsetViewer() {
 }
 
 /**
- * 3D view of the headset at a fixed camera pose. Orbit controls are removed;
- * opening the card plays a one-shot dolly-in from a wider framing.
+ * 3D view of the headset with OrbitControls enabled for positioning.
+ * Logs camera pose/target/distance to console on interaction end.
  */
 export function HeadsetViewer({ height = 160, fill = false }: HeadsetViewerProps) {
   const scheme = useThemeScheme();
@@ -107,7 +110,7 @@ export function HeadsetViewer({ height = 160, fill = false }: HeadsetViewerProps
       const scene = new THREE.Scene();
 
       const camera = new THREE.PerspectiveCamera(32, width / viewHeight, 0.1, 200);
-      camera.position.copy(LOCKED_DIRECTION).multiplyScalar(LOCKED_DISTANCE * ZOOM_START_SCALE);
+      camera.position.copy(LOCKED_CAMERA_POSITION);
       camera.lookAt(LOCKED_TARGET);
 
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -157,20 +160,33 @@ export function HeadsetViewer({ height = 160, fill = false }: HeadsetViewerProps
       scene.add(object);
 
       const round = (value: number) => Math.round(value * 1000) / 1000;
-      console.log('[HeadsetViewer] locked', {
-        cameraPosition: [
-          round(LOCKED_CAMERA_POSITION.x),
-          round(LOCKED_CAMERA_POSITION.y),
-          round(LOCKED_CAMERA_POSITION.z),
-        ],
-        target: [round(LOCKED_TARGET.x), round(LOCKED_TARGET.y), round(LOCKED_TARGET.z)],
-        distance: round(LOCKED_DISTANCE),
-      });
 
       const render = () => {
         if (!renderer) return;
         renderer.render(scene, camera);
       };
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.copy(LOCKED_TARGET);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.update();
+
+      const logPose = () => {
+        console.log('[HeadsetViewer] pose', {
+          cameraPosition: [round(camera.position.x), round(camera.position.y), round(camera.position.z)],
+          target: [round(controls.target.x), round(controls.target.y), round(controls.target.z)],
+          distance: round(camera.position.distanceTo(controls.target)),
+        });
+      };
+
+      controls.addEventListener('change', render);
+      controls.addEventListener('end', logPose);
+      cleanups.push(() => {
+        controls.removeEventListener('change', render);
+        controls.removeEventListener('end', logPose);
+        controls.dispose();
+      });
 
       const onResize = () => {
         if (!renderer || !containerRef.current) return;
@@ -190,35 +206,18 @@ export function HeadsetViewer({ height = 160, fill = false }: HeadsetViewerProps
         cleanups.push(() => window.removeEventListener('resize', onResize));
       }
 
-      const reduceMotion =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      camera.position.copy(LOCKED_CAMERA_POSITION);
+      camera.lookAt(LOCKED_TARGET);
+      controls.update();
+      render();
+      logPose();
 
-      if (reduceMotion) {
-        camera.position.copy(LOCKED_CAMERA_POSITION);
-        camera.lookAt(LOCKED_TARGET);
-        render();
-        return;
-      }
-
-      const startTime = performance.now();
-      const startDistance = LOCKED_DISTANCE * ZOOM_START_SCALE;
-
-      const zoomIn = (now: number) => {
+      const tick = () => {
         if (cancelled || !renderer) return;
-        const progress = Math.min(1, (now - startTime) / ZOOM_DURATION_MS);
-        // Ease-out cubic: quick approach that settles gently on the final pose.
-        const eased = 1 - Math.pow(1 - progress, 3);
-        const distance = startDistance + (LOCKED_DISTANCE - startDistance) * eased;
-        camera.position.copy(LOCKED_DIRECTION).multiplyScalar(distance);
-        camera.lookAt(LOCKED_TARGET);
-        render();
-        if (progress < 1) {
-          frame = requestAnimationFrame(zoomIn);
-        }
+        controls.update();
+        frame = requestAnimationFrame(tick);
       };
-
-      frame = requestAnimationFrame(zoomIn);
+      frame = requestAnimationFrame(tick);
     };
 
     void init().catch((error) => {

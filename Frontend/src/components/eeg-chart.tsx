@@ -1,9 +1,9 @@
 import { usePathname } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, G, Line, Path, Text as SvgText } from 'react-native-svg';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import Svg, { G, Line, Path, Text as SvgText } from 'react-native-svg';
 
-import { CardLayout, Fonts, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { Fonts } from '@/constants/theme';
 import {
   buildEegFrame,
   buildFlatEegFrame,
@@ -14,11 +14,11 @@ import {
 } from '@/data/eeg';
 import { useThemeScheme } from '@/hooks/use-theme';
 
-const ROW_HEIGHT = 68;
-const TOP_PADDING = 6;
-const AXIS_HEIGHT = 18;
-/** Fits the 20px channel labels ("CH 01"). */
-const GUTTER = 72;
+const ROW_HEIGHT = 28;
+const TOP_PADDING = 4;
+const AXIS_HEIGHT = 14;
+/** Fits channel labels. */
+const GUTTER = 52;
 const RIGHT_PADDING = 4;
 
 /**
@@ -36,10 +36,10 @@ const PALETTES = {
     /** Darker channel inks so the labels stay legible on the pale surface. */
     labelInk: {
       'CH 01': '#0284C7',
-      'CH 02': '#7C3AED',
-      'CH 03': '#047857',
-      'CH 04': '#B45309',
-      'CH 05': '#E11D48',
+      'CH 02': '#0284C7',
+      'CH 03': '#0284C7',
+      'CH 04': '#0284C7',
+      'CH 05': '#0284C7',
     } as Record<string, string>,
   },
   dark: {
@@ -60,10 +60,7 @@ const MONO = Fonts.mono;
 const PLOT_HEIGHT = ROW_HEIGHT * EEG_CHANNELS.length;
 const SVG_HEIGHT = TOP_PADDING + PLOT_HEIGHT + AXIS_HEIGHT;
 
-/**
- * Smooth the polyline with quadratic segments through sample midpoints. At this
- * sample density it removes visible corners without inventing large swings.
- */
+/** Straight line segments - real EEG traces aren't smoothed curves. */
 function tracePath(
   samples: number[],
   width: number,
@@ -72,40 +69,42 @@ function tracePath(
   range: number,
 ) {
   const step = width / (samples.length - 1);
-  let x = 0;
-  let y = centerY - (samples[0] / range) * halfHeight;
-  let d = `M ${x.toFixed(2)} ${y.toFixed(2)}`;
+  let d = '';
 
-  for (let i = 1; i < samples.length; i += 1) {
-    const nextX = i * step;
-    const nextY = centerY - (samples[i] / range) * halfHeight;
-    d += ` Q ${x.toFixed(2)} ${y.toFixed(2)} ${((x + nextX) / 2).toFixed(2)} ${(
-      (y + nextY) /
-      2
-    ).toFixed(2)}`;
-    x = nextX;
-    y = nextY;
+  for (let i = 0; i < samples.length; i += 1) {
+    const x = i * step;
+    const y = centerY - (samples[i] / range) * halfHeight;
+    d += `${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)} `;
   }
 
-  return `${d} L ${x.toFixed(2)} ${y.toFixed(2)}`;
+  return d;
 }
 
-function TimeAxis({ width, palette }: { width: number; palette: Palette }) {
+function TimeAxis({
+  width,
+  palette,
+  windowSeconds,
+}: {
+  width: number;
+  palette: Palette;
+  windowSeconds: number;
+}) {
   const { ticks, labels } = useMemo(() => {
-    const tickStep = EEG_WINDOW_SECONDS <= 1 ? 0.1 : 1;
-    const labelStep = EEG_WINDOW_SECONDS <= 1 ? 0.5 : 1;
+    const tickStep = windowSeconds <= 0.5 ? 0.05 : windowSeconds <= 1 ? 0.1 : 0.5;
+    const labelStep = windowSeconds <= 0.5 ? 0.1 : windowSeconds <= 1 ? 0.5 : 1;
     const tickList: number[] = [];
     const labelList: { x: number; text: string; anchor: 'start' | 'middle' | 'end' }[] = [];
-    const steps = Math.round(EEG_WINDOW_SECONDS / tickStep);
+    const steps = Math.round(windowSeconds / tickStep);
 
     for (let i = 0; i <= steps; i += 1) {
       const second = Number((i * tickStep).toFixed(10));
-      const x = (second / EEG_WINDOW_SECONDS) * width;
+      const x = (second / windowSeconds) * width;
       tickList.push(x);
 
       const isLabel = Math.abs(second / labelStep - Math.round(second / labelStep)) < 1e-6;
       if (isLabel) {
         const text = Number.isInteger(second) ? `${second}` : second.toFixed(1);
+        if (text === '0' || text === '0.5') continue;
         labelList.push({
           x,
           text,
@@ -115,7 +114,7 @@ function TimeAxis({ width, palette }: { width: number; palette: Palette }) {
     }
 
     return { ticks: tickList, labels: labelList };
-  }, [width]);
+  }, [width, windowSeconds]);
 
   const baseline = TOP_PADDING + PLOT_HEIGHT;
 
@@ -127,7 +126,7 @@ function TimeAxis({ width, palette }: { width: number; palette: Palette }) {
           x1={x}
           x2={x}
           y1={baseline}
-          y2={baseline + 4}
+          y2={baseline + 3}
           stroke={palette.grid}
           strokeWidth={1}
         />
@@ -136,10 +135,10 @@ function TimeAxis({ width, palette }: { width: number; palette: Palette }) {
         <SvgText
           key={`label-${label.text}`}
           x={label.x}
-          y={baseline + 16}
+          y={baseline + 12}
           fill={palette.muted}
           fontFamily={MONO}
-          fontSize={9.5}
+          fontSize={8}
           textAnchor={label.anchor}>
           {label.text}
         </SvgText>
@@ -153,7 +152,6 @@ function Trace({ trace, row, width }: { trace: EegTrace; row: number; width: num
   const halfHeight = (ROW_HEIGHT - 10) / 2;
   const centerY = TOP_PADDING + row * ROW_HEIGHT + ROW_HEIGHT / 2;
   const path = tracePath(samples, width, centerY, halfHeight, channel.range);
-  const last = samples[samples.length - 1];
 
   return (
     <G>
@@ -161,24 +159,9 @@ function Trace({ trace, row, width }: { trace: EegTrace; row: number; width: num
         d={path}
         fill="none"
         stroke={channel.color}
-        strokeWidth={3}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity={0.14}
-      />
-      <Path
-        d={path}
-        fill="none"
-        stroke={channel.color}
-        strokeWidth={1.2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Circle
-        cx={width - 1}
-        cy={centerY - (last / channel.range) * halfHeight}
-        r={2.6}
-        fill={channel.color}
+        strokeWidth={1}
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
       />
     </G>
   );
@@ -192,6 +175,59 @@ export function EegChart({ streaming = false }: { streaming?: boolean }) {
   const { width: viewportWidth } = useWindowDimensions();
   const [elapsed, setElapsed] = useState(0);
   const [measuredWidth, setMeasuredWidth] = useState(0);
+  const [windowSeconds, setWindowSeconds] = useState(EEG_WINDOW_SECONDS);
+  const plotRef = useRef<View | null>(null);
+  const pinchDist = useRef<number | null>(null);
+
+  const clampWindow = (value: number) => Math.min(2, Math.max(0.1, value));
+
+  useEffect(() => {
+    const node = plotRef.current as any;
+    if (!node?.addEventListener) return;
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const delta = event.deltaY;
+      setWindowSeconds((current) => clampWindow(current * (delta > 0 ? 1.1 : 0.9)));
+    };
+
+    const getDist = (touches: TouchList) => {
+      if (touches.length < 2) return null;
+      const dx = touches[0].pageX - touches[1].pageX;
+      const dy = touches[0].pageY - touches[1].pageY;
+      return Math.sqrt(dx * dx + dy * dy);
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length < 2) return;
+      event.preventDefault();
+      const dist = getDist(event.touches);
+      if (dist == null) return;
+      if (pinchDist.current == null) {
+        pinchDist.current = dist;
+        return;
+      }
+      const ratio = dist / pinchDist.current;
+      pinchDist.current = dist;
+      // pinch out (fingers apart) => zoom in => smaller time window
+      setWindowSeconds((current) => clampWindow(current / ratio));
+    };
+
+    const onTouchEnd = () => {
+      pinchDist.current = null;
+    };
+
+    node.addEventListener('wheel', onWheel, { passive: false });
+    node.addEventListener('touchmove', onTouchMove, { passive: false });
+    node.addEventListener('touchend', onTouchEnd);
+    node.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      node.removeEventListener('wheel', onWheel);
+      node.removeEventListener('touchmove', onTouchMove);
+      node.removeEventListener('touchend', onTouchEnd);
+      node.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -204,23 +240,16 @@ export function EegChart({ streaming = false }: { streaming?: boolean }) {
   }, [active]);
 
   const frame = useMemo(
-    () => (streaming ? buildEegFrame(elapsed) : buildFlatEegFrame()),
-    [elapsed, streaming],
+    () => (streaming ? buildEegFrame(elapsed, windowSeconds) : buildFlatEegFrame(windowSeconds)),
+    [elapsed, streaming, windowSeconds],
   );
 
   // `onLayout` is unreliable during web hydration, so derive a width from the
-  // viewport (same padding/max-width as the screen) and let the measured value
-  // refine it once the plot actually lays out.
-  const estimatedCardWidth = Math.min(
-    Math.max(
-      viewportWidth > 0 ? viewportWidth - CardLayout.gutter * 2 : MaxContentWidth,
-      240,
-    ),
-    MaxContentWidth,
-  );
+  // viewport and let the measured value refine it once the plot actually lays out.
+  const estimatedCardWidth = Math.max(viewportWidth > 0 ? viewportWidth : 320, 240);
   const estimatedPlotWidth = Math.max(
     140,
-    estimatedCardWidth - Spacing.two * 2 - GUTTER - RIGHT_PADDING,
+    estimatedCardWidth - GUTTER - RIGHT_PADDING,
   );
   const plotWidth =
     measuredWidth > 0
@@ -245,20 +274,12 @@ export function EegChart({ streaming = false }: { streaming?: boolean }) {
         styles.card,
         { backgroundColor: palette.background, opacity: streaming ? 1 : 0.5 },
       ]}>
-      <View onLayout={onLayout} style={styles.plotArea}>
+      <View ref={plotRef as any} onLayout={onLayout} style={styles.plotArea}>
         <Svg width="100%" height={SVG_HEIGHT} viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`}>
           {EEG_CHANNELS.map((channel, row) => {
             const top = TOP_PADDING + row * ROW_HEIGHT;
             return (
               <G key={`row-${channel.id}`}>
-                <Line
-                  x1={GUTTER}
-                  x2={svgWidth - RIGHT_PADDING}
-                  y1={top}
-                  y2={top}
-                  stroke={palette.grid}
-                  strokeWidth={1}
-                />
                 <Line
                   x1={GUTTER}
                   x2={svgWidth - RIGHT_PADDING}
@@ -269,49 +290,30 @@ export function EegChart({ streaming = false }: { streaming?: boolean }) {
                   strokeDasharray={[2, 6]}
                 />
                 <SvgText
-                  x={0}
-                  y={top + ROW_HEIGHT / 2 + 7}
+                  x={8}
+                  y={top + ROW_HEIGHT / 2 + 4}
                   fill={palette.labelInk[channel.id] ?? channel.color}
                   fontFamily={MONO}
-                  fontSize={20}
+                  fontSize={11}
                   fontWeight="700"
+                  opacity={0.5}
                   textAnchor="start">
                   {channel.id}
-                </SvgText>
-                <SvgText
-                  x={0}
-                  y={top + ROW_HEIGHT / 2 + 20}
-                  fill={palette.muted}
-                  fontFamily={MONO}
-                  fontSize={9}
-                  textAnchor="start">
-                  {`±${channel.range} µV`}
                 </SvgText>
               </G>
             );
           })}
 
-          <Line
-            x1={GUTTER}
-            x2={svgWidth - RIGHT_PADDING}
-            y1={TOP_PADDING + PLOT_HEIGHT}
-            y2={TOP_PADDING + PLOT_HEIGHT}
-            stroke={palette.grid}
-            strokeWidth={1}
-          />
-
           <G transform={`translate(${GUTTER}, 0)`}>
             {frame.map((trace, row) => (
               <Trace key={trace.channel.id} trace={trace} row={row} width={plotWidth} />
             ))}
-            <TimeAxis width={plotWidth} palette={palette} />
+            <TimeAxis width={plotWidth} palette={palette} windowSeconds={windowSeconds} />
           </G>
         </Svg>
       </View>
 
-      <View style={styles.footer}>
-        <Text style={[styles.footerText, { color: palette.muted }]}>Time (s)</Text>
-      </View>
+
     </View>
   );
 }
@@ -319,20 +321,15 @@ export function EegChart({ streaming = false }: { streaming?: boolean }) {
 const styles = StyleSheet.create({
   card: {
     width: '100%',
-    borderRadius: Radius.lg,
-    padding: Spacing.two,
-    gap: Spacing.one,
+    borderRadius: 0,
+    paddingVertical: 6,
+    paddingHorizontal: 0,
+    gap: 2,
   },
   plotArea: {
     width: '100%',
     minHeight: SVG_HEIGHT,
-  },
-  footer: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  footerText: {
-    fontFamily: MONO,
-    fontSize: 10,
-  },
+    touchAction: 'none',
+  } as any,
+
 });

@@ -54,11 +54,11 @@ export default function CommunityScreen() {
             ]}
           />
 
-          <ThemedText type="small" themeColor="textSecondary">
-            {needle
-              ? `${matches.length} of ${PEOPLE.length} people match “${query.trim()}”`
-              : `${PEOPLE.length} people you can chat with`}
-          </ThemedText>
+          {needle ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              {`${matches.length} of ${PEOPLE.length} people match “${query.trim()}”`}
+            </ThemedText>
+          ) : null}
         </View>
       </View>
     </ThemedView>

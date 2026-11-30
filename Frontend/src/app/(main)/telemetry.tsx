@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Easing,
   FlatList,
@@ -8,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -18,6 +20,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import {
   CardLayout,
+  FloatingPill,
   Fonts,
   MaxContentWidth,
   Radius,
@@ -25,7 +28,7 @@ import {
   StrokeWidth,
 } from '@/constants/theme';
 import { useTheme, useThemeScheme } from '@/hooks/use-theme';
-import { SYMBOL_FONT_FAMILY, useSymbolFont } from '@/hooks/use-symbol-font';
+
 
 type IntentReading = {
   id: string;
@@ -47,70 +50,16 @@ const DUMMY_READINGS: IntentReading[] = [
   { id: '10', intent: 'Need repositioning', timestamp: 'Today · 14:18:07', confidence: 0.86 },
 ];
 
-const LOADING_FRAMES = ['.', '..', '...', '....', '.....', ".....'", ".....'.", ".....'..", ".....'..."];
+const CONNECTED_BATTERY_PERCENT = 40;
 
-function useTerminalLoading(active: boolean) {
-  const [frame, setFrame] = useState(0);
-
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => {
-      setFrame((value) => (value + 1) % LOADING_FRAMES.length);
-    }, 220);
-    return () => clearInterval(id);
-  }, [active]);
-
-  return LOADING_FRAMES[frame];
+/** Only warns at low battery: orange-red at 15% or lower. */
+function batteryColor(percent: number, normalColor: string) {
+  return percent <= 15 ? '#E5534B' : normalColor;
 }
 
-async function copyText(value: string) {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      return;
-    } catch {
-      // fall through
-    }
-  }
-  // Fallback: best-effort no-op on platforms without clipboard access wired up.
-}
 
-function ExpandToggle({
-  expanded,
-  ready,
-  color,
-  onPress,
-}: {
-  expanded: boolean;
-  ready: boolean;
-  color: string;
-  onPress: () => void;
-}) {
-  const glyph = expanded ? 'collapse_content' : 'expand_content';
-  const fallback = expanded ? '⤡' : '⤢';
 
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={expanded ? 'Collapse connection details' : 'Expand connection details'}
-      onPress={onPress}
-      hitSlop={8}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-      <Text
-        selectable={false}
-        style={[
-          styles.expandGlyph,
-          {
-            color,
-            fontFamily: Platform.OS === 'web' ? SYMBOL_FONT_FAMILY : undefined,
-            opacity: Platform.OS === 'web' && !ready ? 0 : 1,
-          },
-        ]}>
-        {Platform.OS === 'web' ? glyph : fallback}
-      </Text>
-    </Pressable>
-  );
-}
+
 
 function LoadingCard({
   state,
@@ -135,8 +84,8 @@ function LoadingCard({
 }) {
   const theme = useTheme();
   const scheme = useThemeScheme();
-  const dots = useTerminalLoading(state !== 'streaming');
-  const iconReady = useSymbolFont(['expand_content', 'collapse_content'], 20);
+
+
   const foregroundColor = theme.text;
   const secondaryColor = theme.textSecondary;
   const accentColor = scheme === 'dark' ? '#4DA3FF' : theme.accent;
@@ -148,17 +97,15 @@ function LoadingCard({
       height: Animated.add(BASE_CARD_MIN_HEIGHT, expansion),
       backgroundColor: theme.secondary,
       borderColor: theme.secondary,
+      borderRadius: 50,
     },
   ];
 
   if (state === 'discovered' && devices.length > 0) {
     return (
-      <Animated.View style={[...cardStyle, styles.discoveredCard]}>
-        <ThemedText type="smallBold" style={{ color: theme.text }}>
-          Available headsets
-        </ThemedText>
+      <Animated.View style={[...cardStyle, styles.discoveredCard, { height: 'auto', borderRadius: 20 }]}>
         <ScrollView
-          style={styles.deviceList}
+          style={styles.deviceListWrap}
           contentContainerStyle={styles.deviceListContent}
           showsVerticalScrollIndicator={false}
           nestedScrollEnabled>
@@ -168,14 +115,6 @@ function LoadingCard({
                 <ThemedText type="smallBold" style={{ color: theme.text }} numberOfLines={1}>
                   {device.name}
                 </ThemedText>
-                <Text
-                  style={[
-                    styles.terminal,
-                    { color: theme.textSecondary, fontFamily: Fonts?.mono ?? 'monospace' },
-                  ]}
-                  numberOfLines={1}>
-                  {device.id}
-                </Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -213,48 +152,38 @@ function LoadingCard({
         </View>
 
         <View style={styles.connectedOverlay} pointerEvents="box-none">
-          <View style={styles.connectedHeader}>
-            <ThemedText
-              type="smallBold"
-              style={[styles.connectedName, { color: accentColor }]}
-              numberOfLines={1}>
-              {connectedDevice?.name ?? 'Connected headset'}
-            </ThemedText>
-            <ExpandToggle
-              expanded
-              ready={iconReady}
-              color={secondaryColor}
-              onPress={onToggleConnected}
-            />
+          <View style={[styles.connectedHeader, styles.connectedHeaderCentered]}>
+            <View style={[styles.connectedHeaderLeft, styles.connectedHeaderLeftCentered]}>
+              <ThemedText
+                type="smallBold"
+                style={[styles.connectedName, { color: '#38BDF8' }]}
+                numberOfLines={1}>
+                {connectedDevice?.name ?? 'Connected headset'}
+              </ThemedText>
+              <ThemedText
+                type="small"
+                style={{ color: batteryColor(CONNECTED_BATTERY_PERCENT, secondaryColor) }}>
+                {`: ${CONNECTED_BATTERY_PERCENT}%`}
+              </ThemedText>
+            </View>
           </View>
 
           <View style={styles.connectedOverlayBottom} pointerEvents="box-none">
-            <ThemedText type="small" style={{ color: secondaryColor }}>
-              Connected · Detecting intent
-            </ThemedText>
-            <View style={styles.connectedFooter}>
-              <Text
-                style={[
-                  styles.terminal,
-                  styles.battery,
-                  { color: secondaryColor, fontFamily: Fonts?.mono ?? 'monospace' },
-                ]}>
-                Battery: 40%
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Disconnect from ${connectedDevice?.name ?? 'headset'}`}
-                onPress={onDisconnect}
-                style={({ pressed }) => [
-                  styles.connectButton,
-                  styles.disconnectButton,
-                  { borderColor: theme.text, opacity: pressed ? 0.85 : 1 },
-                ]}>
-                <ThemedText type="smallBold" style={{ color: theme.text }}>
-                  Disconnect
-                </ThemedText>
-              </Pressable>
-            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Disconnect from ${connectedDevice?.name ?? 'headset'}`}
+              onPress={onDisconnect}
+              style={({ pressed }) => [
+                styles.disconnectPill,
+                {
+                  backgroundColor: scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.45)',
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}>
+              <ThemedText type="small" style={{ color: '#FFFFFF', fontWeight: '600' }}>
+                Disconnect
+              </ThemedText>
+            </Pressable>
           </View>
         </View>
       </Animated.View>
@@ -263,10 +192,10 @@ function LoadingCard({
 
   const searching = state === 'searching';
 
-  return (
-    <Animated.View style={cardStyle}>
-      <View style={styles.cardMain}>
-        <View style={styles.statusLine}>
+  const content = (
+    <>
+      <View style={[styles.cardMain, state === 'streaming' && styles.cardMainCentered]}>
+        <View style={[styles.statusLine, state === 'streaming' && styles.statusLineCentered]}>
           {searching ? (
             <ThemedText type="smallBold" style={{ color: foregroundColor }}>
               Searching for headset
@@ -275,84 +204,61 @@ function LoadingCard({
             <>
               <ThemedText
                 type="smallBold"
-                style={[styles.connectedName, { color: accentColor }]}
+                style={[styles.connectedName, { color: '#38BDF8' }]}
                 numberOfLines={1}>
                 {connectedDevice?.name ?? 'Connected headset'}
               </ThemedText>
-              <ThemedText type="smallBold" style={{ color: foregroundColor }}>
-                {' : Detecting intent'}
+              <ThemedText type="small" style={{ color: batteryColor(CONNECTED_BATTERY_PERCENT, secondaryColor) }}>
+                {`: ${CONNECTED_BATTERY_PERCENT}%`}
               </ThemedText>
             </>
           )}
         </View>
-        <Text
-          style={[
-            styles.terminal,
-            { color: secondaryColor, fontFamily: Fonts?.mono ?? 'monospace' },
-          ]}>
-          {dots}
-        </Text>
       </View>
-      {state === 'streaming' ? (
+      {searching ? (
         <View style={styles.cardSide}>
-          <ExpandToggle
-            expanded={false}
-            ready={iconReady}
-            color={secondaryColor}
-            onPress={onToggleConnected}
-          />
+          <ActivityIndicator size="small" color={secondaryColor} />
         </View>
       ) : null}
-    </Animated.View>
+    </>
   );
+
+  if (state === 'streaming') {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Expand connection details"
+        onPress={onToggleConnected}
+        style={({ pressed }) => [{ opacity: pressed ? 0.96 : 1 }]}>
+        <Animated.View style={cardStyle}>{content}</Animated.View>
+      </Pressable>
+    );
+  }
+
+  return <Animated.View style={cardStyle}>{content}</Animated.View>;
 }
 
-function CopyIcon({
-  onPress,
-  ready,
-  color,
-}: {
-  onPress: () => void;
-  ready: boolean;
-  color: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Copy detected intent"
-      onPress={onPress}
-      hitSlop={8}
-      style={({ pressed }) => [styles.copyButton, { opacity: pressed ? 0.6 : 1 }]}>
-      <Text
-        selectable={false}
-        style={[
-          styles.copyGlyph,
-          {
-            color,
-            fontFamily: Platform.OS === 'web' ? SYMBOL_FONT_FAMILY : undefined,
-            opacity: Platform.OS === 'web' && !ready ? 0 : 0.25,
-          },
-        ]}>
-        {Platform.OS === 'web' ? 'content_copy' : '⧉'}
-      </Text>
-    </Pressable>
-  );
+function hexToRgba(hex: string, alpha: number) {
+  const normalized = hex.replace('#', '');
+  const value = normalized.length === 3
+    ? normalized.split('').map((c) => c + c).join('')
+    : normalized;
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function ReadingCard({
-  item,
-  copyReady,
-  showActions,
-}: {
-  item: IntentReading;
-  copyReady: boolean;
-  showActions: boolean;
-}) {
+function ReadingCard({ item, index }: { item: IntentReading; index: number }) {
   const theme = useTheme();
-  const confidence = `${Math.round(item.confidence * 100)}%`;
+  const alpha = Math.max(0.2, 1 - index * 0.1);
 
   return (
-    <OutlinedView style={styles.card}>
+    <OutlinedView
+      style={[
+        styles.card,
+        { backgroundColor: hexToRgba(theme.secondary, alpha), borderColor: 'transparent' },
+      ]}>
       <View style={styles.cardMain}>
         <ThemedText type="smallBold" numberOfLines={1}>
           {item.intent}
@@ -360,15 +266,6 @@ function ReadingCard({
         <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
           {item.timestamp}
         </ThemedText>
-      </View>
-
-      <View style={styles.cardSide}>
-        <ThemedText type="small" style={[styles.confidence, { color: theme.text, opacity: 0.25 }]}>
-          {showActions ? `Confidence score ${confidence}` : confidence}
-        </ThemedText>
-        {showActions ? (
-          <CopyIcon onPress={() => copyText(item.intent)} ready={copyReady} color={theme.text} />
-        ) : null}
       </View>
     </OutlinedView>
   );
@@ -386,36 +283,27 @@ const DUMMY_HEADSETS: HeadsetDevice[] = [
   { id: 'VB-E2F6', name: 'VoxBCI Air' },
 ];
 
-const BASE_CARD_MIN_HEIGHT = 76;
-const EXPANDED_CARD_MIN_HEIGHT = BASE_CARD_MIN_HEIGHT * 4;
+const BASE_CARD_MIN_HEIGHT = FloatingPill.height;
+const EXPANDED_CARD_MIN_HEIGHT = 320;
 
-/** Shared duration of the card resize, the lower-half lift and the fill fade. */
+/** Distance from the viewport bottom to the status bar's bottom edge. */
+const FLOATING_STATUS_BOTTOM = FloatingPill.inset + FloatingPill.height + Spacing.two;
+
+/** Shared duration of the card resize and fill fade. */
 const CARD_ANIMATION_MS = 300;
-
-/** Height of one device row and of the card's title line. */
-const DEVICE_ROW_HEIGHT = 36;
-const CARD_TITLE_HEIGHT = 20;
-
-/**
- * Natural height of the discovered card: four times the base card once the list
- * overflows, otherwise only as tall as its rows.
- */
-function expandedCardHeight(deviceCount: number) {
-  if (deviceCount > 4) return EXPANDED_CARD_MIN_HEIGHT;
-  const rows = deviceCount * DEVICE_ROW_HEIGHT + Math.max(0, deviceCount - 1) * Spacing.two;
-  return CARD_TITLE_HEIGHT + Spacing.two + rows + Spacing.three * 2 + StrokeWidth * 2;
-}
 
 export default function TelemetryScreen() {
   const listData = useMemo(() => DUMMY_READINGS, []);
-  const copyReady = useSymbolFont(['content_copy'], 20);
-  const [activeIndex, setActiveIndex] = useState(0);
+
   const [telemetryState, setTelemetryState] = useState<TelemetryState>('searching');
   const [discoveredHeadsets, setDiscoveredHeadsets] = useState<HeadsetDevice[]>([]);
   const [connectedDevice, setConnectedDevice] = useState<HeadsetDevice | null>(null);
   const [connectedExpanded, setConnectedExpanded] = useState(false);
   /** Animated height the lower half gains while the headset list is open. */
   const [expansion] = useState(() => new Animated.Value(0));
+  const { height: viewportHeight } = useWindowDimensions();
+  /** Lifts the expanded card so its middle sits at 50vh. */
+  const [statusLift] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     if (telemetryState !== 'searching') return;
@@ -455,11 +343,9 @@ export default function TelemetryScreen() {
    * it, so the card and logs stay centred instead of sinking downwards.
    */
   const targetExpansion =
-    telemetryState === 'discovered' && discoveredHeadsets.length > 0
-      ? Math.max(0, expandedCardHeight(discoveredHeadsets.length) - BASE_CARD_MIN_HEIGHT)
-      : telemetryState === 'streaming' && connectedExpanded
-        ? EXPANDED_CARD_MIN_HEIGHT - BASE_CARD_MIN_HEIGHT
-        : 0;
+    telemetryState === 'streaming' && connectedExpanded
+      ? EXPANDED_CARD_MIN_HEIGHT - BASE_CARD_MIN_HEIGHT
+      : 0;
 
   useEffect(() => {
     Animated.timing(expansion, {
@@ -471,66 +357,93 @@ export default function TelemetryScreen() {
     }).start();
   }, [expansion, targetExpansion]);
 
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
+  // The discovered list wraps its content, so measure it instead of guessing.
+  const [discoveredHeight, setDiscoveredHeight] = useState(0);
+  const barExpanded =
+    telemetryState === 'discovered' || (telemetryState === 'streaming' && connectedExpanded);
+  const expandedHeight =
+    telemetryState === 'streaming' && connectedExpanded
+      ? EXPANDED_CARD_MIN_HEIGHT
+      : telemetryState === 'discovered'
+        ? discoveredHeight
+        : 0;
 
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: Array<{ index: number | null | undefined }> }) => {
-      if (!viewableItems.length) return;
-      const indices = viewableItems
-        .map((entry) => entry.index)
-        .filter((value): value is number => typeof value === 'number');
-      if (!indices.length) return;
-      const topIndex = Math.min(...indices);
-      setActiveIndex((current) => (current === topIndex ? current : topIndex));
-    },
-    [],
-  );
+  useEffect(() => {
+    // The card's centre starts at viewportBottom - statusBottom - height/2.
+    // Lift by the difference so the middle sits at 50vh.
+    const lift =
+      barExpanded && expandedHeight > 0
+        ? FLOATING_STATUS_BOTTOM + expandedHeight / 2 - viewportHeight / 2
+        : 0;
+
+    Animated.timing(statusLift, {
+      toValue: lift,
+      duration: CARD_ANIMATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start();
+  }, [barExpanded, expandedHeight, statusLift, viewportHeight]);
+
+  const contentOpacity = useRef(new Animated.Value(1)).current;
+  const dimmed = barExpanded || telemetryState === 'searching';
+
+  useEffect(() => {
+    Animated.timing(contentOpacity, {
+      toValue: dimmed ? 0.25 : 1,
+      duration: CARD_ANIMATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start();
+  }, [contentOpacity, dimmed]);
+
+
 
   return (
     <ThemedView style={styles.screen}>
-      <View style={styles.topHalf}>
-        <ScrollView
-          contentContainerStyle={styles.chartScrollContent}
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.chartContent}>
-            <EegChart streaming={telemetryState === 'streaming'} />
-          </View>
-        </ScrollView>
-      </View>
-
-      <Animated.View
-        style={[
-          styles.bottomHalf,
-          {
-            // Growing `bottom` past the screen edge adds the expansion to the
-            // lower half's height without touching the fixed top half.
-            bottom: Animated.multiply(expansion, -1),
-            transform: [{ translateY: Animated.multiply(expansion, -0.5) }],
-          },
-        ]}>
-        <View style={styles.stickyHeader}>
-          <LoadingCard
-            state={telemetryState}
-            devices={discoveredHeadsets}
-            connectedDevice={connectedDevice}
-            connectedExpanded={connectedExpanded}
-            onConnect={onConnect}
-            onToggleConnected={onToggleConnected}
-            onDisconnect={onDisconnect}
-            expansion={expansion}
-          />
+      <Animated.View style={[styles.topHalf, { opacity: contentOpacity }]}>
+        <View style={styles.chartContent}>
+          <EegChart streaming={telemetryState === 'streaming'} />
         </View>
+      </Animated.View>
+
+      <Animated.View style={[styles.bottomHalf, { opacity: contentOpacity }]}>
         <FlatList
           data={listData}
           keyExtractor={(item) => item.id}
-          renderItem={({ item, index }) => (
-            <ReadingCard item={item} copyReady={copyReady} showActions={index === activeIndex} />
-          )}
+          renderItem={({ item, index }) => <ReadingCard item={item} index={index} />}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
-          ItemSeparatorComponent={undefined}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
+        />
+      </Animated.View>
+
+      {connectedExpanded ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close connection details"
+          onPress={() => setConnectedExpanded(false)}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+
+      <Animated.View
+        style={[styles.floatingStatus, { transform: [{ translateY: statusLift }] }]}
+        pointerEvents="box-none"
+        onLayout={(event) => {
+          if (telemetryState !== 'discovered') return;
+          const next = event.nativeEvent.layout.height;
+          setDiscoveredHeight((current) => (Math.abs(current - next) < 0.5 ? current : next));
+        }}>
+        <LoadingCard
+          state={telemetryState}
+          devices={discoveredHeadsets}
+          connectedDevice={connectedDevice}
+          connectedExpanded={connectedExpanded}
+          onConnect={onConnect}
+          onToggleConnected={onToggleConnected}
+          onDisconnect={onDisconnect}
+          expansion={expansion}
         />
       </Animated.View>
     </ThemedView>
@@ -545,41 +458,45 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   topHalf: {
-    height: '50%',
+    height: '25%',
     minHeight: 0,
+    justifyContent: 'center',
   },
   bottomHalf: {
     position: 'absolute',
-    top: '50%',
+    top: '25%',
     left: 0,
     right: 0,
     minHeight: 0,
   },
-  chartScrollContent: {
-    paddingTop: CardLayout.gutter,
-    paddingHorizontal: CardLayout.gutter,
-    paddingBottom: CardLayout.gutter,
-  },
   chartContent: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
+    flex: 1,
+    width: '100vw' as any,
+    maxWidth: '100vw' as any,
     alignSelf: 'center',
-  },
-  stickyHeader: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingTop: CardLayout.gutter,
-    paddingHorizontal: CardLayout.gutter,
-    paddingBottom: CardLayout.gap,
+    paddingTop: Spacing.one,
+    paddingHorizontal: 0,
+    paddingBottom: Spacing.one,
+    minHeight: 0,
+    justifyContent: 'center',
   },
   listContent: {
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
+    paddingTop: CardLayout.gutter,
     paddingHorizontal: CardLayout.gutter,
-    paddingBottom: CardLayout.bottomInset,
+    paddingBottom: FloatingPill.inset + FloatingPill.height + Spacing.two + BASE_CARD_MIN_HEIGHT + Spacing.three,
     gap: CardLayout.gap,
+  },
+  floatingStatus: {
+    position: 'absolute',
+    bottom: FLOATING_STATUS_BOTTOM,
+    left: 0,
+    right: 0,
+    width: FloatingPill.width,
+    maxWidth: FloatingPill.maxWidth,
+    marginHorizontal: 'auto',
   },
 
   card: {
@@ -604,6 +521,9 @@ const styles = StyleSheet.create({
   deviceList: {
     flex: 1,
     minHeight: 0,
+  },
+  deviceListWrap: {
+    flexGrow: 0,
   },
   deviceListContent: {
     gap: Spacing.two,
@@ -632,6 +552,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: Spacing.half,
   },
+  cardMainCentered: {
+    alignItems: 'center',
+  },
   cardSide: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -641,12 +564,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  statusLineCentered: {
+    justifyContent: 'center',
+  },
   connectedName: {
     flexShrink: 1,
-  },
-  expandGlyph: {
-    fontSize: 20,
-    lineHeight: 20,
   },
   connectedCard: {
     justifyContent: 'space-between',
@@ -657,16 +579,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.two,
   },
+  connectedHeaderCentered: {
+    justifyContent: 'center',
+  },
+  connectedHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    flex: 1,
+    minWidth: 0,
+  },
+  connectedHeaderLeftCentered: {
+    flex: 0,
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    maxWidth: '100%',
+    justifyContent: 'center',
+  },
   connectedExpandedShell: {
-    borderRadius: Radius.md,
+    borderRadius: 20,
   },
   connectedOverlay: {
     flex: 1,
     justifyContent: 'space-between',
-    padding: Spacing.three,
+    padding: 20,
   },
   connectedOverlayBottom: {
-    gap: Spacing.two,
+    alignItems: 'center',
+  },
+  disconnectPill: {
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    borderRadius: Radius.pill,
   },
   connectedBody: {
     alignItems: 'center',
@@ -683,18 +628,8 @@ const styles = StyleSheet.create({
   disconnectButton: {
     alignSelf: 'stretch',
   },
-  confidence: {
-    textAlign: 'right',
-  },
   terminal: {
     fontSize: 14,
-    lineHeight: 20,
-  },
-  copyButton: {
-    padding: 2,
-  },
-  copyGlyph: {
-    fontSize: 20,
     lineHeight: 20,
   },
 });

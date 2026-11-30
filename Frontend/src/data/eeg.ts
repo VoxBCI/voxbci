@@ -29,12 +29,8 @@ export const EEG_WINDOW_SECONDS = 0.5;
 /** Samples per second drawn for each channel. */
 export const EEG_SAMPLE_RATE = 256;
 
-/**
- * Two cascaded one-pole low-pass stages at this cutoff. Well above alpha
- * (8–12 Hz), so the rhythm survives; high enough above beta to remove the
- * sample-to-sample hash that made the old trace look synthetic.
- */
-const LOWPASS_HZ = 24;
+/** Light low-pass to tame aliasing, but keep the trace looking real. */
+const LOWPASS_HZ = 55;
 
 const TAU = Math.PI * 2;
 
@@ -110,7 +106,7 @@ export const EEG_CHANNELS: readonly EegChannel[] = [
   {
     id: 'CH 02',
     range: 10,
-    color: '#A78BFA',
+    color: '#38BDF8',
     alphaHz: 9.1,
     alphaAmp: 6.4,
     spindleHz: 0.21,
@@ -132,7 +128,7 @@ export const EEG_CHANNELS: readonly EegChannel[] = [
   {
     id: 'CH 03',
     range: 15,
-    color: '#34D399',
+    color: '#38BDF8',
     alphaHz: 11.2,
     alphaAmp: 10.2,
     spindleHz: 0.33,
@@ -154,7 +150,7 @@ export const EEG_CHANNELS: readonly EegChannel[] = [
   {
     id: 'CH 04',
     range: 9,
-    color: '#FBBF24',
+    color: '#38BDF8',
     alphaHz: 8.6,
     alphaAmp: 5.6,
     spindleHz: 0.18,
@@ -176,7 +172,7 @@ export const EEG_CHANNELS: readonly EegChannel[] = [
   {
     id: 'CH 05',
     range: 11,
-    color: '#FB7185',
+    color: '#38BDF8',
     alphaHz: 10,
     alphaAmp: 7.4,
     spindleHz: 0.3,
@@ -288,6 +284,7 @@ export function eegSample(channel: EegChannel, seconds: number) {
     channel.deltaAmp * Math.sin(TAU * channel.deltaHz * seconds + channel.phase * 2.9) +
     channel.betaAmp * Math.sin(TAU * channel.betaHz * seconds + channel.phase * 0.4) +
     channel.noiseAmp * pinkNoise(seconds, channel.seed) +
+    0.6 * hash(Math.floor(seconds * EEG_SAMPLE_RATE), channel.seed + 17) +
     channel.blinkAmp * blink(seconds + channel.phase, channel.blinkPeriod);
 
   return channel.range * Math.tanh(raw / channel.range);
@@ -318,9 +315,12 @@ function lowPass(samples: number[], sampleRate: number, cutoffHz: number) {
  * Samples every channel over the window ending at `elapsedSeconds`.
  * Call it again with a later time to advance the rolling window.
  */
-export function buildEegFrame(elapsedSeconds: number): EegTrace[] {
-  const start = elapsedSeconds - EEG_WINDOW_SECONDS;
-  const sampleCount = EEG_WINDOW_SECONDS * EEG_SAMPLE_RATE + 1;
+export function buildEegFrame(
+  elapsedSeconds: number,
+  windowSeconds: number = EEG_WINDOW_SECONDS,
+): EegTrace[] {
+  const start = elapsedSeconds - windowSeconds;
+  const sampleCount = Math.max(2, Math.round(windowSeconds * EEG_SAMPLE_RATE) + 1);
 
   return EEG_CHANNELS.map((channel) => {
     const samples = new Array<number>(sampleCount);
@@ -335,8 +335,8 @@ export function buildEegFrame(elapsedSeconds: number): EegTrace[] {
 /**
  * Flat baseline frame used before a headset stream is active.
  */
-export function buildFlatEegFrame(): EegTrace[] {
-  const sampleCount = EEG_WINDOW_SECONDS * EEG_SAMPLE_RATE + 1;
+export function buildFlatEegFrame(windowSeconds: number = EEG_WINDOW_SECONDS): EegTrace[] {
+  const sampleCount = Math.max(2, Math.round(windowSeconds * EEG_SAMPLE_RATE) + 1);
 
   return EEG_CHANNELS.map((channel) => ({
     channel,

@@ -3,7 +3,7 @@
 Node.js API for the VoxBCI app: auth, account data, presence (discovery map),
 chats and headset telemetry.
 
-- **Stack**: Node 24, TypeScript, Fastify 5, Zod, JSON storage (Postgres later)
+- **Stack**: Node 24, TypeScript, Fastify 5, Zod, JSON storage (Postgres/Azure supported)
 - **Docs**: `http://localhost:4000/api/v1/docs` once running (generated from the Zod schemas)
 - **Design**: [`ARCHITECTURE.md`](./ARCHITECTURE.md)
 
@@ -22,8 +22,10 @@ Generate a secret:
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
-The server starts on **http://localhost:4000**. Data lives in `Backend/data/*.json`
-(gitignored) — delete the folder to reset.
+The server starts on **http://localhost:4000**.
+
+- **Default (no `DATABASE_URL`)**: JSON storage in `Backend/data/*.json` (gitignored) — delete the folder to reset.
+- **Azure Postgres (`DATABASE_URL` set)**: uses Postgres store (auto-migrates on startup). Keep JSON fallback by unsetting `DATABASE_URL`.
 
 Seed four demo conversations for the app's Chats tab (the API must be running):
 
@@ -40,10 +42,7 @@ cd Frontend
 npx expo start --web --port 8081
 ```
 
-The auth screen's `Continue` button currently performs a **dev login** (`demo@voxbci.app`,
-created on first use) and stores the session on the device. Profile reads `GET /me`, and the
-Chats tab reads `GET /chats`, falling back to the bundled demo conversations when the API is
-down.
+The auth screen supports **Microsoft sign-in** (`POST /api/v1/auth/microsoft`, Entra ID token → VoxBCI session) and a **dev login** fallback (`demo@voxbci.app`, created on first use) when `AUTH_DEV_MODE=true`. Profile reads `GET /me`, and the Chats tab reads `GET /chats`, falling back to bundled demo conversations when the API is down.
 
 Overrides live in `Frontend/.env` (see `.env.example`):
 
@@ -51,6 +50,8 @@ Overrides live in `Frontend/.env` (see `.env.example`):
 |---|---|---|
 | `EXPO_PUBLIC_API_URL` | `http://localhost:4000` | point at a tunneled/LAN API |
 | `EXPO_PUBLIC_DEV_EMAIL` | `demo@voxbci.app` | the seeded account to sign in as |
+| `EXPO_PUBLIC_MS_TENANT_ID` | - | Entra tenant for Microsoft sign-in |
+| `EXPO_PUBLIC_MS_CLIENT_ID` | - | Entra app/client ID for Microsoft sign-in |
 
 A physical device cannot reach `localhost`; the client derives the dev machine's LAN address
 from the Expo dev-server URL, so the same `npm run dev` works on a phone on the same network.
@@ -87,7 +88,8 @@ curl -s -X POST http://localhost:4000/api/v1/auth/refresh \
 | GET | `/healthz` | – | process up |
 | GET | `/readyz` | – | store writable |
 | POST | `/api/v1/auth/dev-login` | – | `{email}` → session. 404 unless `AUTH_DEV_MODE=true` |
-| POST | `/api/v1/auth/google` | – | 501 until step 8 — body `{idToken}` |
+| POST | `/api/v1/auth/microsoft` | – | `{idToken}` → verifies Entra ID token, upserts user, returns VoxBCI session |
+| POST | `/api/v1/auth/google` | – | 501 until implemented — body `{idToken}` |
 | POST | `/api/v1/auth/refresh` | – | rotate; reuse revokes the whole family |
 | POST | `/api/v1/auth/logout` | – | 204, revokes the refresh token |
 | GET | `/api/v1/auth/me` | Bearer | current account |
@@ -101,8 +103,20 @@ curl -s -X POST http://localhost:4000/api/v1/auth/refresh \
 | GET | `/api/v1/presence/nearby` | Bearer | discovery map, grid-snapped coordinates |
 | GET | `/api/v1/devices` | Bearer | discoverable headsets (dummy registry) |
 
-Next per the build order: avatar uploads (step 7), Google sign-in (8), and the
-OpenAPI-generated client types (9).
+## Azure / current status
+
+- **Azure Postgres**: wired via `DATABASE_URL` (auto-selects Postgres store, runs SQL init on startup). Current dev DB: `voxbcidb.postgres.database.azure.com` / `voxbci` with PostGIS enabled.
+- **Microsoft auth**: `POST /api/v1/auth/microsoft` verifies Entra ID token via `jose` JWKS and issues the existing VoxBCI session.
+- **Frontend**: Microsoft sign-in button uses `expo-auth-session`; dev login fallback is temporarily available.
+
+## Known issues
+
+- **Student tenant admin consent**: Adeleke University tenant blocks user consent for the VoxBCI Dev app (“Need admin approval / unverified”). Microsoft sign-in is wired, but needs tenant admin consent or a tenant where you control consent. Dev login fallback is enabled for now.
+- **Local backend startup**: if `DATABASE_URL` points to an unreachable Azure Postgres host, backend startup fails at migration. Unset/comment `DATABASE_URL` for local JSON fallback.
+- **Entra config required**: SPA redirect `http://localhost:8081/auth` and “ID tokens (implicit/hybrid)” must be enabled in the app registration.
+- **Secrets**: never commit `Backend/.env` (gitignored).
+
+Next: get admin consent / finalize Entra tenant strategy, complete Postgres repo parity/testing, deploy backend to Azure Container Apps, then wire Blob storage + CI/CD.
 
 ### Errors
 

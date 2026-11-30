@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 
 import type { Env } from '../../config/env.js';
@@ -82,6 +83,72 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRoutesOptions> = async (
         message:
           'Google sign-in is not wired up yet. Use POST /api/v1/auth/dev-login while AUTH_DEV_MODE=true.',
       });
+    },
+  );
+
+  const msJwks = env.msTenantId
+    ? createRemoteJWKSet(
+        new URL(`https://login.microsoftonline.com/${env.msTenantId}/discovery/v2.0/keys`),
+      )
+    : null;
+
+  app.post(
+    '/auth/microsoft',
+    {
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['auth'],
+        summary: 'Sign in with Microsoft (Entra ID)',
+        description:
+          'Verifies a Microsoft Entra ID token, upserts the account by email, and returns a VoxBCI session.',
+        body: z.object({ idToken: z.string().min(1) }),
+        response: { 200: SessionResponse },
+      },
+    },
+    async (request) => {
+      if (!env.msTenantId || !env.msClientId || !msJwks) {
+        throw new AppError({
+          status: 501,
+          code: 'MICROSOFT_AUTH_NOT_CONFIGURED',
+          title: 'Not configured',
+          message: 'Set MS_TENANT_ID and MS_CLIENT_ID on the server to enable Microsoft sign-in.',
+        });
+      }
+
+      let payload: Record<string, unknown>;
+      try {
+        const verified = await jwtVerify(request.body.idToken, msJwks, {
+          audience: env.msClientId,
+          issuer: [
+            `https://login.microsoftonline.com/${env.msTenantId}/v2.0`,
+            `https://sts.windows.net/${env.msTenantId}/`,
+          ],
+        });
+        payload = verified.payload as Record<string, unknown>;
+      } catch {
+        throw new AppError({
+          status: 401,
+          code: 'INVALID_MICROSOFT_TOKEN',
+          message: 'Microsoft ID token is invalid or expired.',
+        });
+      }
+
+      const emailRaw =
+        (typeof payload.email === 'string' && payload.email) ||
+        (typeof payload.preferred_username === 'string' && payload.preferred_username) ||
+        (typeof payload.upn === 'string' && payload.upn) ||
+        '';
+      const email = emailRaw.trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        throw new AppError({
+          status: 401,
+          code: 'MICROSOFT_TOKEN_MISSING_EMAIL',
+          message: 'Microsoft ID token did not include a usable email address.',
+        });
+      }
+
+      const user = await users.ensureUserForEmail(email);
+      return auth.issueSession(user, request.headers['user-agent'] ?? null);
     },
   );
 

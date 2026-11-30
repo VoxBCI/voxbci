@@ -27,6 +27,13 @@ const RawEnv = z.object({
 
   CORS_ORIGINS: z.string().default('http://localhost:8081'),
   DATA_DIR: z.string().min(1).default('data'),
+
+  // Microsoft Entra ID (Azure) - used by POST /api/v1/auth/microsoft
+  MS_TENANT_ID: z.string().optional().default(''),
+  MS_CLIENT_ID: z.string().optional().default(''),
+
+  // Azure PostgreSQL (used when Postgres store is wired)
+  DATABASE_URL: z.string().optional().default(''),
 });
 
 export type Env = {
@@ -40,6 +47,9 @@ export type Env = {
   readonly refreshTokenTtlDays: number;
   readonly corsOrigins: string[];
   readonly dataDir: string;
+  readonly msTenantId: string;
+  readonly msClientId: string;
+  readonly databaseUrl: string;
 };
 
 let dotEnvLoaded = false;
@@ -86,5 +96,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       .map((origin) => origin.trim())
       .filter(Boolean),
     dataDir: path.resolve(process.cwd(), raw.DATA_DIR),
+    msTenantId: raw.MS_TENANT_ID,
+    msClientId: raw.MS_CLIENT_ID,
+    databaseUrl: raw.DATABASE_URL,
   };
 }

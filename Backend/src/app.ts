@@ -19,6 +19,7 @@ import { uploadRoutes } from './modules/uploads/routes.js';
 import { userRoutes } from './modules/users/routes.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { createJsonStore, type Store } from './store/index.js';
+import { createPostgresStore } from './store/postgres/index.js';
 import { createLocalStorageAdapter } from './storage/local.js';
 import path from 'node:path';
 
@@ -92,7 +93,11 @@ export async function buildApp(env: Env, options: BuildAppOptions = {}) {
     uiConfig: { docExpansion: 'list', deepLinking: true },
   });
 
-  const store = options.store ?? (await createJsonStore(env.dataDir));
+  const store =
+    options.store ??
+    (env.databaseUrl
+      ? await createPostgresStore(env.databaseUrl)
+      : await createJsonStore(env.dataDir));
   const storage = createLocalStorageAdapter(path.join(env.dataDir, 'files'), `http://localhost:${env.port}/api/v1`);
 
   app.get(
@@ -121,6 +126,8 @@ export async function buildApp(env: Env, options: BuildAppOptions = {}) {
 
   app.addHook('onClose', async () => {
     await store.flush();
+    const closable = store as Store & { close?: () => Promise<void> };
+    await closable.close?.();
   });
 
   return app;

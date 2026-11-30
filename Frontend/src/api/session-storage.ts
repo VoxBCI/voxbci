@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
  */
 
 const KEY = 'voxbci.session.v1';
+const ONBOARDING_KEY = 'voxbci.onboarding.v1';
 
 export async function readSession(): Promise<string | null> {
   try {
@@ -27,4 +28,16 @@ export async function clearSession(): Promise<void> {
   } catch {
     // Nothing stored — already signed out.
   }
+}
+
+export async function readOnboardingSeen(): Promise<boolean> {
+  try {
+    return (await SecureStore.getItemAsync(ONBOARDING_KEY)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export async function writeOnboardingSeen(): Promise<void> {
+  await SecureStore.setItemAsync(ONBOARDING_KEY, '1');
 }

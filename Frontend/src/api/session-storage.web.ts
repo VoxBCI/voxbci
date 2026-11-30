@@ -5,6 +5,7 @@
  */
 
 const KEY = 'voxbci.session.v1';
+const ONBOARDING_KEY = 'voxbci.onboarding.v1';
 
 function storage(): Storage | null {
   try {
@@ -25,4 +26,12 @@ export async function writeSession(value: string): Promise<void> {
 
 export async function clearSession(): Promise<void> {
   storage()?.removeItem(KEY);
+}
+
+export async function readOnboardingSeen(): Promise<boolean> {
+  return storage()?.getItem(ONBOARDING_KEY) === '1';
+}
+
+export async function writeOnboardingSeen(): Promise<void> {
+  storage()?.setItem(ONBOARDING_KEY, '1');
 }

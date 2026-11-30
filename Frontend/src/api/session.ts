@@ -173,6 +173,20 @@ export async function signInWithDevEmail(email: string): Promise<void> {
   });
 }
 
+/** Sign in with a Microsoft Entra ID token, exchanged for a VoxBCI session. */
+export async function signInWithMicrosoftIdToken(idToken: string): Promise<void> {
+  const session = await request<SessionResponse>('/auth/microsoft', {
+    method: 'POST',
+    body: { idToken },
+  });
+
+  await persist({
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    user: session.user,
+  });
+}
+
 export async function signOut(): Promise<void> {
   const refreshToken = stored?.refreshToken;
 
